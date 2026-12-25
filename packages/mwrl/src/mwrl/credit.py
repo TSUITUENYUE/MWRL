@@ -176,6 +176,74 @@ def coverage_l2o_advantages(masks: list[int], succ: list[bool], *, nu_upset=None
     return advantages
 
 
+def conditional_l2o_advantages(sets: np.ndarray, succ: np.ndarray, log_p: np.ndarray, rng, *,
+                               samples: int = 2000, exact: int = 12, far: float = 1e-9) -> np.ndarray:
+    """Coverage credit with the leave-two-out centering, each success estimated from random sets
+    that contain it (the conditional estimator of Karp and Luby).
+
+    ``_mc_shared_l2o`` draws random sets T from the product measure and counts the ones that contain
+    S_i. T contains S_i with probability p^|S_i|, so for a witness of tens of variables no draw does,
+    and its credit comes out as 0. But the credit of a success factors as
+
+        A_i = P(T contains S_i) * P(T contains no other success | T contains S_i),
+
+    and the first factor is known. Drawing T given that it contains S_i estimates the second one with
+    an error that does not depend on |S_i|. A dominated success gets exactly zero.
+
+    sets     [K, variables], True where a witness holds a variable
+    succ     [K], the verifier's answers
+    log_p    [variables], the measure: T holds variable u with probability exp(log_p[u])
+    samples  random sets per success; with at most ``exact`` other successes the second factor is
+             computed exactly instead
+    far      another success is ignored when T, given S_i, contains it with a smaller probability
+
+    The advantages are in units of the largest P(T contains S_i) of the group, so that they neither
+    underflow nor vanish next to an epsilon when the witnesses are large."""
+    k, group = len(sets), np.flatnonzero(succ)
+    if not len(group):
+        return np.zeros(k)
+    used = sets[group].any(0)
+    held, log_p = sets[group][:, used].astype(bool), log_p[used]
+    measure = held @ log_p
+    outside = measure[None, :] - (held * log_p) @ held.T.astype(np.float64)  # [a, b]: log-measure of S_b \ S_a
+    weight = np.exp(measure - measure.max())
+    credit = np.zeros(k)
+    credit_without = np.zeros((k, k))  # [j, i]: the credit of j in the group without i
+    for a, i in enumerate(group):
+        others = [b for b in range(len(group)) if b != a and outside[a, b] > np.log(far)]
+        parts = held[others] & ~held[a]
+        coords = parts.any(0)
+        free, free_without = _contains_none(parts[:, coords], log_p[coords], rng, samples, exact)
+        credit[i] = credit_without[i, :] = weight[a] * free
+        credit_without[i, group[others]] = weight[a] * free_without
+    np.fill_diagonal(credit_without, 0.0)
+    return credit - (credit_without.sum(0) / (k - 1) if k > 1 else 0.0)
+
+
+def _contains_none(parts: np.ndarray, log_p: np.ndarray, rng, samples: int,
+                   exact: int) -> tuple[float, np.ndarray]:
+    """The probability that a random set contains none of ``parts`` [m, variables], and the same with
+    each part in turn left out."""
+    m = len(parts)
+    if m <= exact:  # inclusion-exclusion over the 2^m groups of parts
+        unions = np.zeros((1, parts.shape[1]), dtype=bool)
+        for part in parts:
+            unions = np.concatenate([unions, unions | part])
+        holds = (np.arange(2**m)[:, None] >> np.arange(m)) & 1
+        terms = np.exp(unions @ log_p) * (-1.0) ** holds.sum(1)
+        return float(terms.sum()), terms @ (1 - holds)
+    drawn = rng.random((samples, parts.shape[1])) < np.exp(log_p)
+    inside = (~drawn).astype(np.float32) @ parts.T.astype(np.float32) == 0  # [samples, m]: no variable missing
+    count = inside.sum(1)
+    return float((count == 0).mean()), (count[:, None] - inside == 0).mean(0)
+
+
+def as_rows(masks: list[int]) -> np.ndarray:
+    """[K, variables]: witnesses given as bitmasks, as the rows of a boolean matrix."""
+    n = max((m.bit_length() for m in masks), default=0)
+    return np.array([[(m >> c) & 1 for c in range(n)] for m in masks], dtype=bool).reshape(len(masks), n)
+
+
 def nu_upset_uniform(size: int) -> float:
     """nu(up-set of U) under the uniform measure, |U| = size."""
     return 2.0 ** (-size)

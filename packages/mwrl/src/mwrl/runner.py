@@ -64,6 +64,7 @@ class Runner:
         self.maxent_alpha = maxent_alpha  # entropy temperature of the "maxent" soft return
         self.device = torch.device(device)
         self.rng = np.random.default_rng(seed)
+        self.credit_rng = np.random.default_rng([seed, 1])  # the random sets of the Monte-Carlo credit
         self.actor = Actor(env.num_obs, env.num_actions, hidden_dim=config.hidden_dim).to(self.device)
         self.opt = torch.optim.Adam(self.actor.parameters(), lr=config.learning_rate)
         self.history: list[dict] = []
@@ -114,7 +115,7 @@ class Runner:
             adv = mwrl_group_advantages(
                 terminal_masks=[r.witness for r in group], canon_masks=[r.canon for r in group],
                 successes=successes, rewards=[r.reward for r in group],
-                config=self.config, device=self.device)
+                config=self.config, device=self.device, rng=self.credit_rng)
         elif self.advantage == "maxrl_size":  # scalar minimality: reward = success - lambda*|S|
             rewards = [float(s) - self.size_penalty * popcount(r.witness)
                        for s, r in zip(successes, group, strict=True)]

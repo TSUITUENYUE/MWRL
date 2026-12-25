@@ -21,6 +21,31 @@ sample `i`. Dominated or failed samples receive exactly zero credit. Used direct
 the leave-one-out estimator **l1o**; centered by a baseline from the other trajectories it
 is the unbiased leave-two-out estimator **l2o** (the default).
 
+### Large witnesses
+
+For a group with few successes the credit is computed exactly. Beyond that it is estimated from
+random sets, and `witness_mc_estimator` in the config says which:
+
+- `shared` (the default) draws one batch from the measure for the whole group. A random set
+  contains a witness `S` with probability `p^|S|`, so when witnesses hold tens of variables no
+  draw contains one and their credit comes out as zero.
+- `conditional` draws, for each witness, random sets that contain it (the estimator of Karp and
+  Luby). Its error does not grow with the size of the witness. It takes a product measure
+  (`witness_nu: uniform` or `geometric`).
+
+`conditional_l2o_advantages` computes the second one for any group, with a probability of its own
+for every variable, and does not need the runner:
+
+```python
+import numpy as np
+from mwrl import conditional_l2o_advantages
+
+sets = np.random.rand(64, 5000) < 0.02           # 64 proposed witnesses over 5,000 variables
+accepted = np.random.rand(64) < 0.5              # what the verifier said about each
+log_p = np.full(5000, np.log(0.9))               # a random set holds each variable with probability 0.9
+advantages = conditional_l2o_advantages(sets, accepted, log_p, np.random.default_rng(0))
+```
+
 ## Modules
 
 | File | Role |
@@ -29,7 +54,7 @@ is the unbiased leave-two-out estimator **l2o** (the default).
 | `modules.py` | `Actor` — a masked-categorical MLP over the environment's action space. |
 | `runner.py` | `Runner` — the amortized grouped score-function policy gradient, with the size-penalized scalar (`maxrl_size`) and MaxEnt RL (`maxent`) advantages. |
 | `advantage.py` | The MWRL per-sample advantage for one context's group of `K` rollouts. |
-| `credit.py` | The lattice-valued coverage credit and its l1o/l2o estimators. |
+| `credit.py` | The lattice-valued coverage credit and its l1o/l2o estimators, exact, shared and conditional. |
 | `baselines.py` | Scalar group-advantage rules (maxrl, grpo, rloo) sharing the same runner. |
 | `config.py` | `GroupedRLConfig` / `MWRLConfig` — the benchmark-agnostic credit contract. |
 
@@ -48,4 +73,8 @@ uv sync --all-packages
 ```
 
 `mwrl` is imported as a library; it has no command-line entry point of its own. See the
-benchmark packages for runnable experiments.
+benchmark packages for runnable experiments. To use it in a project of your own:
+
+```bash
+pip install "mwrl @ git+https://github.com/TSUITUENYUE/MWRL.git#subdirectory=packages/mwrl"
+```

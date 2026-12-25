@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator, model_validator
 
 
 class GroupedRLConfig(BaseModel):
@@ -41,6 +41,11 @@ class GroupedRLConfig(BaseModel):
     witness_normalization_scope: Literal["group", "update"] = "group"
     witness_size_power: float = Field(default=1.0, ge=0.0)  # "size" reweight is 1/|S|**power
     witness_mc_samples: int = Field(default=20000, ge=0)  # coverage union-measure MC above the exact threshold; 0 forces exact
+    # Which random sets estimate the coverage credit of a large group: "shared", one batch for all witnesses, or
+    # "conditional", for each witness a batch of sets that contain it (Karp-Luby), whose error does not grow with the
+    # witness. "shared" sees nothing of a witness of tens of variables. "conditional" needs the l2o baseline and a
+    # product measure (witness_nu "uniform" or "geometric").
+    witness_mc_estimator: Literal["shared", "conditional"] = "shared"
     witness_discovery: Literal["grpo", "maxrl", "none"] = "none"
     witness_coverage_weight: float = Field(default=1.0, ge=0.0)
     hidden_dim: PositiveInt = 64
@@ -52,6 +57,16 @@ class GroupedRLConfig(BaseModel):
         # The leave-two-out baseline was formerly named "loo2"; older configs and stored
         # run artifacts still carry that spelling. Normalize it so they keep loading.
         return "l2o" if v == "loo2" else v
+
+    @model_validator(mode="after")
+    def _conditional_needs_a_product_measure(self):
+        if self.witness_mc_estimator == "conditional" and (
+            self.witness_nu == "layer" or self.witness_baseline != "l2o" or not self.witness_center
+            or not self.witness_mc_samples
+        ):
+            raise ValueError('witness_mc_estimator "conditional" needs witness_nu "uniform" or "geometric", the '
+                             "centered l2o baseline and witness_mc_samples above 0")
+        return self
 
 
 class MaxRLConfig(GroupedRLConfig):

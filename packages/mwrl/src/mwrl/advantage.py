@@ -15,11 +15,14 @@ containment structure (theory section 3.8), plus an optional exploration term.
 
 from __future__ import annotations
 
+import numpy as np
 import torch
 
 from mwrl.baselines import grouped_outcome_advantages
 from mwrl.config import GroupedRLConfig
 from mwrl.credit import (
+    as_rows,
+    conditional_l2o_advantages,
     count_advantages,
     coverage_advantages,
     coverage_l2o_advantages,
@@ -38,8 +41,10 @@ def mwrl_group_advantages(
     rewards: list[float],
     config: GroupedRLConfig,
     device: torch.device,
+    rng: np.random.Generator | None = None,
 ) -> torch.Tensor:
-    """Return the per-sample MWRL advantage for one group (broadcast to steps by the caller)."""
+    """Return the per-sample MWRL advantage for one group (broadcast to steps by the caller).
+    ``rng`` draws the random sets of the Monte-Carlo estimators."""
     # 1. exact lattice leave-one-out credit A_i = V(U_K) - V(U_{-i}).
     l2o = config.witness_center and config.witness_baseline == "l2o"
     if config.witness_valuation == "coverage":
@@ -51,9 +56,18 @@ def mwrl_group_advantages(
             nu, mc_p = nu_upset_geometric(config.witness_nu_p), config.witness_nu_p
         else:
             nu, mc_p = nu_upset_layer, None
-        if l2o:  # exact leave-two-out centering, unbiased despite U_K coupling (theory 7.1)
+        if l2o and config.witness_mc_estimator == "conditional":
+            sets = as_rows(terminal_masks)
+            log_p = np.full(sets.shape[1], np.log(mc_p))
+            credit = conditional_l2o_advantages(sets, np.asarray(successes, dtype=bool), log_p,
+                                                 rng or np.random.default_rng(),
+                                                 samples=config.witness_mc_samples)
+            if any(successes) and not (config.witness_normalize and config.witness_normalization_scope == "group"):
+                # nothing divides this group's own scale out: back to units of the measure
+                credit = credit * nu(min(popcount(m) for m, s in zip(terminal_masks, successes, strict=True) if s))
+        elif l2o:  # exact leave-two-out centering, unbiased despite U_K coupling (theory 7.1)
             credit = coverage_l2o_advantages(terminal_masks, successes, nu_upset=nu,
-                                              mc_p=mc_p, mc_samples=config.witness_mc_samples)
+                                              mc_p=mc_p, mc_samples=config.witness_mc_samples, rng=rng)
         else:
             credit = coverage_advantages(terminal_masks, successes, nu_upset=nu)
     else:

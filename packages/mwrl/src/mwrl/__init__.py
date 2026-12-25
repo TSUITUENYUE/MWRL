@@ -21,6 +21,7 @@ from mwrl.baselines import (
 )
 from mwrl.config import GroupedRLConfig, MWRLConfig
 from mwrl.credit import (
+    conditional_l2o_advantages,
     count_advantages,
     coverage_advantages,
     coverage_l2o_advantages,
@@ -37,6 +38,7 @@ __all__ = [
     "MWRLEnv", "StepResult", "Actor", "Runner", "Rollout", "GroupedRLConfig", "MWRLConfig",
     # the MWRL credit (the method) and the scalar baseline advantages
     "mwrl_group_advantages", "coverage_advantages", "coverage_l2o_advantages",
+    "conditional_l2o_advantages",
     "count_advantages", "nu_upset_layer", "nu_upset_uniform", "popcount",
     "maxrl_group_advantages", "grpo_group_advantages", "rloo_group_advantages",
     "grouped_outcome_advantages",
